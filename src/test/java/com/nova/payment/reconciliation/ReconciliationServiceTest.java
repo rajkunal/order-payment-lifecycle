@@ -5,7 +5,9 @@ import com.nova.payment.domain.PaymentStatus;
 import com.nova.payment.dto.ReconciliationReport;
 import com.nova.payment.entity.OrderEntity;
 import com.nova.payment.entity.PaymentEntity;
+import com.nova.payment.entity.RestaurantEntity;
 import com.nova.payment.repository.OrderRepository;
+import com.nova.payment.repository.RestaurantRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,16 +32,19 @@ class ReconciliationServiceTest {
     @Mock
     private OrderRepository orderRepository;
 
+    @Mock
+    private RestaurantRepository restaurantRepository;
+
     private ReconciliationService service;
 
     @BeforeEach
     void setUp() {
-        service = new ReconciliationService(orderRepository);
+        service = new ReconciliationService(orderRepository, restaurantRepository);
     }
 
     @Test
     void shouldReturnZeroTotalsWhenNoOrdersExist() {
-        when(orderRepository.findRestaurantTimezone("restaurant-1")).thenReturn(Optional.of("UTC"));
+        when(restaurantRepository.findById("restaurant-1")).thenReturn(Optional.of(restaurant("restaurant-1", "UTC")));
         when(orderRepository.findByRestaurantAndDateRange(eq("restaurant-1"), any(), any()))
                 .thenReturn(List.of());
 
@@ -55,6 +60,7 @@ class ReconciliationServiceTest {
 
     @Test
     void shouldDefaultToUTCWhenRestaurantTimezoneUnknown() {
+        when(restaurantRepository.findById("new-restaurant")).thenReturn(Optional.empty());
         when(orderRepository.findRestaurantTimezone("new-restaurant")).thenReturn(Optional.empty());
         when(orderRepository.findByRestaurantAndDateRange(eq("new-restaurant"), any(), any()))
                 .thenReturn(List.of());
@@ -163,8 +169,8 @@ class ReconciliationServiceTest {
     }
 
     @Test
-    void shouldUseRestaurantTimezoneFromRepository() {
-        when(orderRepository.findRestaurantTimezone("r1")).thenReturn(Optional.of("Asia/Tokyo"));
+    void shouldUseRestaurantTimezoneFromMasterTable() {
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "Asia/Tokyo")));
         when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
                 .thenReturn(List.of());
 
@@ -173,7 +179,26 @@ class ReconciliationServiceTest {
         assertThat(report.timezone()).isEqualTo("Asia/Tokyo");
     }
 
+    @Test
+    void shouldFallbackToOrderTimezoneWhenRestaurantNotInMaster() {
+        when(restaurantRepository.findById("legacy-restaurant")).thenReturn(Optional.empty());
+        when(orderRepository.findRestaurantTimezone("legacy-restaurant")).thenReturn(Optional.of("Europe/London"));
+        when(orderRepository.findByRestaurantAndDateRange(eq("legacy-restaurant"), any(), any()))
+                .thenReturn(List.of());
+
+        ReconciliationReport report = service.generateReport("legacy-restaurant", LocalDate.of(2024, 6, 1));
+
+        assertThat(report.timezone()).isEqualTo("Europe/London");
+    }
+
     // -- builder --
+
+    private RestaurantEntity restaurant(String id, String timezone) {
+        RestaurantEntity r = new RestaurantEntity();
+        r.setId(id);
+        r.setTimezone(timezone);
+        return r;
+    }
 
     private OrderEntity buildOrderWithPayment(
             OrderStatus status, BigDecimal authorized, BigDecimal captured, BigDecimal refunded) {

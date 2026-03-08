@@ -8,21 +8,21 @@
 │  CorrelationIdFilter → @Valid → Controller                       │
 ├──────────────────────────────────────────────────────────────────┤
 │                     Controller Layer                              │
-│  OrderController │ PaymentController │ ReconciliationController   │
+│  OrderController │ PaymentController │ ReconciliationController │ RestaurantController   │
 │  ┌──────────────┐                                                │
 │  │ Idempotency  │  Redis cache → Atomic DB reserve → Execute     │
 │  │ (per module) │  OrderIdempotencyService / PaymentIdempotency  │
 │  └──────────────┘                                                │
 ├──────────────────────────────────────────────────────────────────┤
 │                      Service Layer                                │
-│  OrderService  │  PaymentService  │  RefundService                │
+│  OrderService  │  PaymentService  │  RefundService  │  RestaurantService  │
 │  @Transactional   @Transactional    @Transactional               │
 ├──────────────────────────────────────────────────────────────────┤
 │                      Domain Layer                                 │
 │  PaymentStateMachine  │  OrderStatus  │  PaymentStatus            │
 ├──────────────────────────────────────────────────────────────────┤
 │                   Persistence Layer                               │
-│  OrderRepository │ PaymentRepository │ RefundRepository           │
+│  OrderRepository │ PaymentRepository │ RefundRepository │ RestaurantRepository  │
 ├──────────────────────────────────────────────────────────────────┤
 │                    Infrastructure                                 │
 │  PostgreSQL 16  │  Redis 7                                        │
@@ -48,12 +48,21 @@ Each bounded context (Order, Payment) owns its full vertical stack: controller �
 ### Entity Relationship
 
 ```
-orders (1) ──── (0..1) payments (1) ──── (0..N) refunds
-                                │
-                          version (optimistic lock)
+restaurants (1) ──── (0..N) orders (1) ──── (0..1) payments (1) ──── (0..N) refunds
+                                                      │
+                                                version (optimistic lock)
 ```
 
 ### Tables
+
+#### `restaurants`
+
+| Column | Type | Constraint | Rationale |
+|--------|------|-----------|-----------|
+| `id` | VARCHAR(64) | PK | Restaurant identifier. Must exist before creating orders. |
+| `name` | VARCHAR(255) | nullable | Display name. |
+| `timezone` | VARCHAR(64) | NOT NULL | IANA timezone (e.g. America/New_York). Source of truth for order creation and reconciliation. |
+| `created_at` / `updated_at` | TIMESTAMPTZ | NOT NULL | Audit timestamps. |
 
 #### `orders`
 
@@ -62,8 +71,8 @@ orders (1) ──── (0..1) payments (1) ──── (0..N) refunds
 | `id` | UUID | PK, auto-generated | Distributed-friendly. No sequence contention. |
 | `amount` | NUMERIC(19,4) | `CHECK (amount > 0)` | BigDecimal precision. 4 decimal places for sub-cent currencies. |
 | `currency` | VARCHAR(3) | NOT NULL | ISO 4217 code. |
-| `restaurant_id` | VARCHAR(64) | NOT NULL, indexed | Identifies the restaurant. Indexed for reconciliation queries. |
-| `restaurant_timezone` | VARCHAR(64) | NOT NULL | Stored per-order (not looked up from a restaurant table) so reconciliation is correct even if the restaurant changes its timezone later. |
+| `restaurant_id` | VARCHAR(64) | NOT NULL, indexed | References restaurant. Must exist in `restaurants` table. |
+| `restaurant_timezone` | VARCHAR(64) | NOT NULL | Snapshot from restaurant master at order creation. Used for audit; reconciliation uses restaurant master. |
 | `status` | VARCHAR(32) | CHECK IN (...) | Mirrors payment state for fast querying without joining the payments table. |
 
 **Indexes:**
@@ -229,9 +238,10 @@ A restaurant in New York expects "daily report for Jan 15" to mean 00:00–23:59
 
 ### Solution
 
-1. Each order stores `restaurant_timezone` at creation time
-2. The reconciliation service converts the requested `LocalDate` to start-of-day and end-of-day in the restaurant's timezone
-3. Those boundaries are converted to `OffsetDateTime` for the DB query
+1. **Restaurant master** stores timezone as the source of truth. Order creation requires the restaurant to exist; timezone is looked up from `restaurants`.
+2. Each order stores `restaurant_timezone` as a snapshot at creation (for audit). Reconciliation uses the restaurant master; falls back to latest order's timezone if restaurant not in master (backward compatibility).
+3. The reconciliation service converts the requested `LocalDate` to start-of-day and end-of-day in the restaurant's timezone
+4. Those boundaries are converted to `OffsetDateTime` for the DB query
 
 ```java
 ZonedDateTime startOfDay = date.atStartOfDay(zoneId);

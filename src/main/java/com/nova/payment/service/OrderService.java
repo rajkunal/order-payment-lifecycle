@@ -5,14 +5,15 @@ import com.nova.payment.dto.CreateOrderRequest;
 import com.nova.payment.dto.OrderResponse;
 import com.nova.payment.entity.OrderEntity;
 import com.nova.payment.exception.OrderNotFoundException;
+import com.nova.payment.exception.RestaurantNotFoundException;
 import com.nova.payment.mapper.OrderMapper;
 import com.nova.payment.repository.OrderRepository;
+import com.nova.payment.repository.RestaurantRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.ZoneId;
 import java.util.UUID;
 
 @Slf4j
@@ -21,17 +22,20 @@ import java.util.UUID;
 public class OrderService {
 
     private final OrderRepository orderRepository;
+    private final RestaurantRepository restaurantRepository;
     private final OrderMapper orderMapper;
 
     @Transactional
     public OrderResponse createOrder(CreateOrderRequest request) {
-        ZoneId.of(request.restaurantTimezone());
+        String timezone = restaurantRepository.findById(request.restaurantId())
+                .map(r -> r.getTimezone())
+                .orElseThrow(() -> new RestaurantNotFoundException(request.restaurantId()));
 
         OrderEntity order = OrderEntity.builder()
                 .amount(request.amount())
                 .currency(request.currency().toUpperCase())
                 .restaurantId(request.restaurantId())
-                .restaurantTimezone(request.restaurantTimezone())
+                .restaurantTimezone(timezone)
                 .status(OrderStatus.CREATED)
                 .build();
 

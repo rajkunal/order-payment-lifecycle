@@ -29,6 +29,50 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
     private static UUID orderId;
 
     // ========================================================================
+    // Setup — must run first to create restaurants before any order tests
+    // ========================================================================
+
+    @Test
+    @Order(0)
+    void shouldCreateTestRestaurantsAndExerciseRestaurantApi() {
+        createRestaurant("restaurant-1", "NYC Restaurant", "America/New_York");
+        createRestaurant("restaurant-tokyo", "Tokyo Restaurant", "Asia/Tokyo");
+
+        ResponseEntity<String> getResponse = restTemplate.getForEntity("/restaurants/restaurant-1", String.class);
+        assertThat(getResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(getResponse.getBody()).contains("restaurant-1");
+        assertThat(getResponse.getBody()).contains("America/New_York");
+
+        ResponseEntity<String> listResponse = restTemplate.getForEntity("/restaurants?page=0&size=10", String.class);
+        assertThat(listResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(listResponse.getBody()).contains("restaurant-1");
+
+        UpdateRestaurantRequest updateRequest = new UpdateRestaurantRequest("NYC Restaurant Updated", "America/New_York");
+        ResponseEntity<String> updateResponse = restTemplate.exchange(
+                "/restaurants/restaurant-1", HttpMethod.PUT,
+                new HttpEntity<>(updateRequest), String.class);
+        assertThat(updateResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(updateResponse.getBody()).contains("NYC Restaurant Updated");
+
+        ResponseEntity<String> invalidTzResponse = restTemplate.exchange(
+                "/restaurants", HttpMethod.POST,
+                new HttpEntity<>(new CreateRestaurantRequest("temp-bad", "Bad", "Not/A/Timezone")), String.class);
+        assertThat(invalidTzResponse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(invalidTzResponse.getBody()).contains("INVALID_TIMEZONE");
+
+        ResponseEntity<String> notFoundResponse = restTemplate.getForEntity("/restaurants/non-existent-id", String.class);
+        assertThat(notFoundResponse.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(notFoundResponse.getBody()).contains("RESTAURANT_NOT_FOUND");
+    }
+
+    private void createRestaurant(String id, String name, String timezone) {
+        CreateRestaurantRequest request = new CreateRestaurantRequest(id, name, timezone);
+        ResponseEntity<String> response = restTemplate.exchange(
+                "/restaurants", HttpMethod.POST, new HttpEntity<>(request), String.class);
+        assertThat(response.getStatusCode()).isIn(HttpStatus.CREATED, HttpStatus.OK);
+    }
+
+    // ========================================================================
     // Order Creation
     // ========================================================================
 
@@ -36,7 +80,7 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
     @Order(1)
     void shouldCreateOrder() {
         CreateOrderRequest request = new CreateOrderRequest(
-                new BigDecimal("99.99"), "USD", "restaurant-1", "America/New_York");
+                new BigDecimal("99.99"), "USD", "restaurant-1");
 
         HttpHeaders headers = new HttpHeaders();
         headers.set("Idempotency-Key", "create-order-" + UUID.randomUUID());
@@ -399,9 +443,9 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
     @Test
     @Order(16)
     void shouldHandleDifferentTimezoneInReconciliation() {
-        // Create order with a different timezone
+        // Create order for restaurant-tokyo (timezone from master)
         CreateOrderRequest request = new CreateOrderRequest(
-                new BigDecimal("50.00"), "USD", "restaurant-tokyo", "Asia/Tokyo");
+                new BigDecimal("50.00"), "USD", "restaurant-tokyo");
         HttpHeaders headers = new HttpHeaders();
         headers.set("Idempotency-Key", "tz-order-" + UUID.randomUUID());
         restTemplate.exchange("/orders", HttpMethod.POST, new HttpEntity<>(request, headers), String.class);
@@ -532,19 +576,18 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
 
     @Test
     @Order(20)
-    void shouldRejectOrderWithInvalidTimezone() {
-        // Exercises the DateTimeException catch block in OrderController.createOrder()
+    void shouldRejectOrderWhenRestaurantNotFound() {
         CreateOrderRequest request = new CreateOrderRequest(
-                new BigDecimal("50.00"), "USD", "restaurant-1", "Not/A/Real/Timezone");
+                new BigDecimal("50.00"), "USD", "non-existent-restaurant");
         HttpHeaders headers = new HttpHeaders();
-        headers.set("Idempotency-Key", "invalid-tz-" + UUID.randomUUID());
+        headers.set("Idempotency-Key", "no-restaurant-" + UUID.randomUUID());
 
         ResponseEntity<String> response = restTemplate.exchange(
                 "/orders", HttpMethod.POST,
                 new HttpEntity<>(request, headers), String.class);
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody()).contains("INVALID_TIMEZONE");
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getBody()).contains("RESTAURANT_NOT_FOUND");
     }
 
     @Test
@@ -553,7 +596,7 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
         // Exercises OrderController toResponse() — the Redis cache-hit path
         String idempotencyKey = "order-replay-" + UUID.randomUUID();
         CreateOrderRequest request = new CreateOrderRequest(
-                new BigDecimal("40.00"), "USD", "restaurant-1", "Europe/London");
+                new BigDecimal("40.00"), "USD", "restaurant-1");
         HttpHeaders headers = new HttpHeaders();
         headers.set("Idempotency-Key", idempotencyKey);
 
@@ -591,7 +634,7 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
     void shouldReturn400WhenIdempotencyKeyHeaderMissing() {
         // Exercises GlobalExceptionHandler.handleMissingHeader()
         CreateOrderRequest request = new CreateOrderRequest(
-                new BigDecimal("10.00"), "USD", "restaurant-1", "UTC");
+                new BigDecimal("10.00"), "USD", "restaurant-1");
 
         // No Idempotency-Key header — Spring will throw MissingRequestHeaderException
         ResponseEntity<String> response = restTemplate.exchange(
@@ -624,7 +667,7 @@ class PaymentLifecycleIntegrationTest extends BaseIntegrationTest {
 
     private UUID createTestOrder(BigDecimal amount) {
         CreateOrderRequest request = new CreateOrderRequest(
-                amount, "USD", "restaurant-1", "America/New_York");
+                amount, "USD", "restaurant-1");
         HttpHeaders headers = new HttpHeaders();
         headers.set("Idempotency-Key", "helper-create-" + UUID.randomUUID());
         ResponseEntity<String> response = restTemplate.exchange(

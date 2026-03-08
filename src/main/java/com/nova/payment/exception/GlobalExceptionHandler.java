@@ -45,6 +45,12 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", ex.getMessage());
     }
 
+    @ExceptionHandler(RestaurantNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleRestaurantNotFound(RestaurantNotFoundException ex) {
+        log.warn("Restaurant not found: {}", ex.getMessage());
+        return respond(HttpStatus.NOT_FOUND, "RESTAURANT_NOT_FOUND", ex.getMessage());
+    }
+
     @ExceptionHandler(PaymentNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handlePaymentNotFound(PaymentNotFoundException ex) {
         log.warn("Payment not found: {}", ex.getMessage());

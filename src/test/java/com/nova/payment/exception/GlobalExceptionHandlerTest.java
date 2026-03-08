@@ -40,6 +40,9 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/payment-not-found")
         public void paymentNotFound() { throw new PaymentNotFoundException(UUID.randomUUID()); }
 
+        @GetMapping("/restaurant-not-found")
+        public void restaurantNotFound() { throw new RestaurantNotFoundException("unknown-restaurant"); }
+
         @GetMapping("/duplicate-auth")
         public void duplicateAuth() { throw new DuplicateAuthorizationException(UUID.randomUUID()); }
 
@@ -85,6 +88,13 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(get("/test-exceptions/payment-not-found"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("PAYMENT_NOT_FOUND"));
+    }
+
+    @Test
+    void shouldReturn404ForRestaurantNotFound() throws Exception {
+        mockMvc.perform(get("/test-exceptions/restaurant-not-found"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("RESTAURANT_NOT_FOUND"));
     }
 
     @Test

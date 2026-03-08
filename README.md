@@ -59,6 +59,11 @@ docker-compose down -v      # stop containers and delete volumes
 
 | Method | Path | Description | Idempotency-Key |
 |--------|------|-------------|-----------------|
+| `POST` | `/restaurants` | Create a restaurant (required before orders) | N/A |
+| `GET` | `/restaurants/{id}` | Fetch restaurant by ID | N/A |
+| `GET` | `/restaurants` | List restaurants (paginated) | N/A |
+| `PUT` | `/restaurants/{id}` | Update restaurant | N/A |
+| `DELETE` | `/restaurants/{id}` | Delete restaurant | N/A |
 | `POST` | `/orders` | Create a new order | Required |
 | `GET` | `/orders/{id}` | Fetch order with full payment history | N/A |
 | `POST` | `/payments/authorize` | Authorize payment for an order | Required |
@@ -125,7 +130,7 @@ Test report: `build/reports/tests/test/index.html`
 ```
 src/main/java/com/nova/payment/
 ├── config/            Spring configuration (Redis, Jackson, OpenAPI, CorrelationId filter)
-├── controller/        REST controllers (OrderController, PaymentController, ReconciliationController)
+├── controller/        REST controllers (Order, Payment, Reconciliation, Restaurant)
 ├── service/           Business logic (OrderService, PaymentService, RefundService)
 ├── domain/            Pure domain rules (PaymentStateMachine, OrderStatus, PaymentStatus)
 ├── idempotency/       Bounded-context idempotency services (Order, Payment)

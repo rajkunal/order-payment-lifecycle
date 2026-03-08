@@ -5,6 +5,7 @@ import com.nova.payment.dto.ReconciliationReport;
 import com.nova.payment.entity.OrderEntity;
 import com.nova.payment.entity.PaymentEntity;
 import com.nova.payment.repository.OrderRepository;
+import com.nova.payment.repository.RestaurantRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,8 +19,8 @@ import java.util.List;
  * Reconciliation engine that computes daily settlement reports.
  *
  * Timezone handling:
- * - Each order stores the restaurant's timezone at creation time.
- * - The reconciliation date is interpreted in the restaurant's timezone.
+ * - Restaurant master table is the source of truth for timezone.
+ * - Falls back to latest order's timezone if restaurant not in master (backward compatibility).
  * - We convert the local date boundaries (start of day, end of day) to
  *   OffsetDateTime for the database query.
  * - This means a "day" for a restaurant in America/New_York is
@@ -37,10 +38,13 @@ import java.util.List;
 public class ReconciliationService {
 
     private final OrderRepository orderRepository;
+    private final RestaurantRepository restaurantRepository;
 
     @Transactional(readOnly = true)
     public ReconciliationReport generateReport(String restaurantId, LocalDate date) {
-        String timezone = orderRepository.findRestaurantTimezone(restaurantId)
+        String timezone = restaurantRepository.findById(restaurantId)
+                .map(r -> r.getTimezone())
+                .or(() -> orderRepository.findRestaurantTimezone(restaurantId))
                 .orElse("UTC");
         return generateReport(restaurantId, date, ZoneId.of(timezone));
     }

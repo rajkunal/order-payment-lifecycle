@@ -18,6 +18,68 @@
   ],
   "item": [
     {
+      "name": "0. Create Restaurant",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"restaurant-1\",\n  \"name\": \"NYC Restaurant\",\n  \"timezone\": \"America/New_York\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/restaurants",
+          "host": ["{{baseUrl}}"],
+          "path": ["restaurants"]
+        },
+        "description": "Creates a restaurant. Must be called before creating orders for that restaurant. Run this first."
+      }
+    },
+    {
+      "name": "0b. Get Restaurant",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/restaurants/restaurant-1",
+          "host": ["{{baseUrl}}"],
+          "path": ["restaurants", "restaurant-1"]
+        },
+        "description": "Fetches a restaurant by ID."
+      }
+    },
+    {
+      "name": "0c. List Restaurants",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/restaurants?page=0&size=20",
+          "host": ["{{baseUrl}}"],
+          "path": ["restaurants"],
+          "query": [
+            { "key": "page", "value": "0" },
+            { "key": "size", "value": "20" }
+          ]
+        },
+        "description": "Lists all restaurants with pagination."
+      }
+    },
+    {
+      "name": "0d. Update Restaurant",
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"NYC Restaurant Updated\",\n  \"timezone\": \"America/New_York\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/restaurants/restaurant-1",
+          "host": ["{{baseUrl}}"],
+          "path": ["restaurants", "restaurant-1"]
+        },
+        "description": "Updates restaurant name and/or timezone."
+      }
+    },
+    {
       "name": "1. Create Order",
       "event": [
         {
@@ -45,14 +107,14 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"amount\": 99.99,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"restaurant-1\",\n  \"restaurantTimezone\": \"America/New_York\"\n}"
+          "raw": "{\n  \"amount\": 99.99,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"restaurant-1\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}/orders",
           "host": ["{{baseUrl}}"],
           "path": ["orders"]
         },
-        "description": "Creates a new order in CREATED status. The response orderId is automatically saved to the collection variable `orderId` for use in subsequent requests."
+        "description": "Creates a new order in CREATED status. Restaurant must exist in master (create via POST /restaurants first). Timezone is looked up from restaurant. The response orderId is automatically saved to the collection variable `orderId` for use in subsequent requests."
       }
     },
     {
@@ -326,7 +388,7 @@
       }
     },
     {
-      "name": "Error: Invalid Timezone",
+      "name": "Error: Restaurant Not Found",
       "request": {
         "method": "POST",
         "header": [
@@ -335,14 +397,14 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"amount\": 50.00,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"restaurant-1\",\n  \"restaurantTimezone\": \"Not/A/Timezone\"\n}"
+          "raw": "{\n  \"amount\": 50.00,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"non-existent-restaurant\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}/orders",
           "host": ["{{baseUrl}}"],
           "path": ["orders"]
         },
-        "description": "Demonstrates timezone validation. Returns 400 INVALID_TIMEZONE."
+        "description": "Order creation requires restaurant to exist. Returns 404 RESTAURANT_NOT_FOUND."
       }
     },
     {

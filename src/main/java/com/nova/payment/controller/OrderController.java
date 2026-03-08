@@ -7,6 +7,7 @@ import com.nova.payment.dto.CreateOrderRequest;
 import com.nova.payment.dto.OrderResponse;
 import com.nova.payment.idempotency.CachedIdempotencyResponse;
 import com.nova.payment.idempotency.OrderIdempotencyService;
+import com.nova.payment.exception.RestaurantNotFoundException;
 import com.nova.payment.service.OrderService;
 import com.nova.payment.util.CorrelationIdHolder;
 import com.nova.payment.util.RequestHashUtil;
@@ -20,7 +21,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.DateTimeException;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -67,10 +67,10 @@ public class OrderController {
             log.info("POST /orders completed orderId={}", order.orderId());
             return ResponseEntity.status(HttpStatus.CREATED).body(body);
 
-        } catch (DateTimeException e) {
-            log.warn("POST /orders invalid timezone={}", request.restaurantTimezone());
+        } catch (RestaurantNotFoundException e) {
+            log.warn("POST /orders restaurant not found={}", request.restaurantId());
             return completeDeterministicError(idempotencyKey, requestHash, correlationId,
-                    HttpStatus.BAD_REQUEST, "INVALID_TIMEZONE", e.getMessage());
+                    HttpStatus.NOT_FOUND, "RESTAURANT_NOT_FOUND", e.getMessage());
 
         } catch (Exception e) {
             log.error("POST /orders unexpected error key={}", idempotencyKey, e);
