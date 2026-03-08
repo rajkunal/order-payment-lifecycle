@@ -1,0 +1,361 @@
+{
+  "info": {
+    "name": "Nova Payment Service",
+    "description": "Payment lifecycle management API — create orders, authorize/capture/refund payments, and generate reconciliation reports.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Create Order",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    var json = pm.response.json();",
+              "    pm.collectionVariables.set('orderId', json.data.orderId);",
+              "    pm.test('Order created successfully', function () {",
+              "        pm.expect(json.success).to.be.true;",
+              "        pm.expect(json.data.status).to.eql('CREATED');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": 99.99,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"restaurant-1\",\n  \"restaurantTimezone\": \"America/New_York\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/orders",
+          "host": ["{{baseUrl}}"],
+          "path": ["orders"]
+        },
+        "description": "Creates a new order in CREATED status. The response orderId is automatically saved to the collection variable `orderId` for use in subsequent requests."
+      }
+    },
+    {
+      "name": "2. Authorize Payment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    var json = pm.response.json();",
+              "    pm.test('Payment authorized', function () {",
+              "        pm.expect(json.success).to.be.true;",
+              "        pm.expect(json.data.status).to.eql('AUTHORIZED');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/authorize",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "authorize"]
+        },
+        "description": "Authorizes payment for the order. Only one authorization per order is allowed. Requires Idempotency-Key header."
+      }
+    },
+    {
+      "name": "3. Capture Payment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    var json = pm.response.json();",
+              "    pm.test('Payment captured', function () {",
+              "        pm.expect(json.success).to.be.true;",
+              "        pm.expect(json.data.status).to.eql('CAPTURED');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/capture",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "capture"]
+        },
+        "description": "Captures an authorized payment. Only allowed after authorization. Double capture is prevented by state machine + optimistic locking."
+      }
+    },
+    {
+      "name": "4. Partial Refund",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    var json = pm.response.json();",
+              "    pm.test('Partial refund processed', function () {",
+              "        pm.expect(json.success).to.be.true;",
+              "        pm.expect(json.data.status).to.eql('PARTIALLY_REFUNDED');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"amount\": 30.00,\n  \"reason\": \"Customer request\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/refund",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "refund"]
+        },
+        "description": "Refunds $30 of the captured amount. Refund amount cannot exceed remaining captured - refunded."
+      }
+    },
+    {
+      "name": "5. Full Refund (remaining)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    var json = pm.response.json();",
+              "    pm.test('Full refund processed', function () {",
+              "        pm.expect(json.success).to.be.true;",
+              "        pm.expect(json.data.status).to.eql('REFUNDED');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"amount\": 69.99,\n  \"reason\": \"Full refund of remaining amount\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/refund",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "refund"]
+        },
+        "description": "Refunds the remaining $69.99. After this, the order status transitions to REFUNDED."
+      }
+    },
+    {
+      "name": "6. Get Order (full history)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var json = pm.response.json();",
+              "pm.test('Order fetched with full history', function () {",
+              "    pm.expect(json.success).to.be.true;",
+              "    pm.expect(json.data.payment).to.not.be.null;",
+              "    pm.expect(json.data.payment.refunds).to.be.an('array');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/orders/{{orderId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["orders", "{{orderId}}"]
+        },
+        "description": "Fetches the order with complete payment lifecycle: authorization details, capture info, and all refund records."
+      }
+    },
+    {
+      "name": "7. Daily Reconciliation Report",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var json = pm.response.json();",
+              "pm.test('Reconciliation report generated', function () {",
+              "    pm.expect(json.success).to.be.true;",
+              "    pm.expect(json.data).to.have.property('totalAuthorized');",
+              "    pm.expect(json.data).to.have.property('totalCaptured');",
+              "    pm.expect(json.data).to.have.property('totalRefunded');",
+              "    pm.expect(json.data).to.have.property('netSettlement');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/reconciliation/daily?restaurantId=restaurant-1&date=2024-01-15",
+          "host": ["{{baseUrl}}"],
+          "path": ["reconciliation", "daily"],
+          "query": [
+            { "key": "restaurantId", "value": "restaurant-1" },
+            { "key": "date", "value": "2024-01-15" }
+          ]
+        },
+        "description": "Generates a daily reconciliation report for a restaurant. The date is interpreted in the restaurant's timezone (not UTC). Change the date to today's date for live data."
+      }
+    },
+    {
+      "name": "Error: Duplicate Authorization",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/authorize",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "authorize"]
+        },
+        "description": "Run this AFTER step 2. Demonstrates that duplicate authorization is rejected with 409 DUPLICATE_AUTHORIZATION."
+      }
+    },
+    {
+      "name": "Error: Double Capture",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/capture",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "capture"]
+        },
+        "description": "Run this AFTER step 3. Demonstrates that double capture is rejected with 409 ILLEGAL_PAYMENT_STATE."
+      }
+    },
+    {
+      "name": "Error: Refund Exceeds Capture",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"amount\": 999.99,\n  \"reason\": \"This will fail\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/payments/refund",
+          "host": ["{{baseUrl}}"],
+          "path": ["payments", "refund"]
+        },
+        "description": "Attempts to refund more than captured. Returns 422 REFUND_EXCEEDS_CAPTURE."
+      }
+    },
+    {
+      "name": "Error: Invalid Timezone",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": 50.00,\n  \"currency\": \"USD\",\n  \"restaurantId\": \"restaurant-1\",\n  \"restaurantTimezone\": \"Not/A/Timezone\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/orders",
+          "host": ["{{baseUrl}}"],
+          "path": ["orders"]
+        },
+        "description": "Demonstrates timezone validation. Returns 400 INVALID_TIMEZONE."
+      }
+    },
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/actuator/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["actuator", "health"]
+        },
+        "description": "Spring Actuator health check. Shows database and Redis connectivity status."
+      }
+    }
+  ]
+}
