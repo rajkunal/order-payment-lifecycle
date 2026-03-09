@@ -230,18 +230,27 @@ If the idempotency record were in the same transaction as the business logic, a 
 
 ---
 
-## Reconciliation Timezone Logic
+## Reconciliation Logic
 
-### Problem
+### Event-Based Design
 
-A restaurant in New York expects "daily report for Jan 15" to mean 00:00–23:59 Eastern Time, not UTC.
+Day N report = **settlement activity that occurred on Day N** (in the restaurant's timezone), not when orders were created.
 
-### Solution
+| Metric | Filter By | Source |
+|--------|-----------|--------|
+| totalCaptured | `payment.capturedAt` on Day N | `payment.capturedAmount` |
+| totalRefunded | `refund.createdAt` on Day N | `refund.amount` (from refunds table) |
+| totalAuthorized | `payment.createdAt` on Day N | `payment.authorizedAmount` |
+| netSettlement | — | totalCaptured − totalRefunded |
+| orderCount | — | Count of captures on Day N |
 
-1. **Restaurant master** stores timezone as the source of truth. Order creation requires the restaurant to exist; timezone is looked up from `restaurants`.
-2. Each order stores `restaurant_timezone` as a snapshot at creation (for audit). Reconciliation uses the restaurant master; falls back to latest order's timezone if restaurant not in master (backward compatibility).
-3. The reconciliation service converts the requested `LocalDate` to start-of-day and end-of-day in the restaurant's timezone
-4. Those boundaries are converted to `OffsetDateTime` for the DB query
+**Why event-based?** A refund on Day 4 for an order placed on Day 1 should appear in the Day 4 report, not Day 1. Each day's report answers "what money moved on this day?"
+
+### Timezone Handling
+
+1. **Restaurant master** stores timezone as the source of truth. Falls back to latest order's timezone if restaurant not in master (backward compatibility).
+2. The reconciliation service converts the requested `LocalDate` to start-of-day and end-of-day in the restaurant's timezone.
+3. Those boundaries are converted to `OffsetDateTime` for the DB queries.
 
 ```java
 ZonedDateTime startOfDay = date.atStartOfDay(zoneId);

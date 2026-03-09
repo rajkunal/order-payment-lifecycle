@@ -151,6 +151,6 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for detailed documentation of
 - Payment state machine implementation
 - Concurrency strategy (optimistic locking, defense in depth)
 - Idempotency design (Stripe-style, per-bounded-context)
-- Reconciliation timezone handling and DST edge cases
+- Reconciliation logic (event-based: captures and refunds by event date) and timezone handling
 - Transaction management model
 - Error classification (deterministic vs transient)

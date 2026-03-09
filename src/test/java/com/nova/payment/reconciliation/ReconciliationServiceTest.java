@@ -1,18 +1,21 @@
 package com.nova.payment.reconciliation;
 
-import com.nova.payment.domain.OrderStatus;
-import com.nova.payment.domain.PaymentStatus;
 import com.nova.payment.dto.ReconciliationReport;
 import com.nova.payment.entity.OrderEntity;
 import com.nova.payment.entity.PaymentEntity;
+import com.nova.payment.entity.RefundEntity;
 import com.nova.payment.entity.RestaurantEntity;
 import com.nova.payment.repository.OrderRepository;
+import com.nova.payment.repository.PaymentRepository;
+import com.nova.payment.repository.RefundRepository;
 import com.nova.payment.repository.RestaurantRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.quality.Strictness;
+import org.mockito.junit.jupiter.MockitoSettings;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -27,7 +30,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class ReconciliationServiceTest {
+
+    @Mock
+    private PaymentRepository paymentRepository;
+
+    @Mock
+    private RefundRepository refundRepository;
 
     @Mock
     private OrderRepository orderRepository;
@@ -39,13 +49,18 @@ class ReconciliationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ReconciliationService(orderRepository, restaurantRepository);
+        service = new ReconciliationService(
+                paymentRepository, refundRepository, orderRepository, restaurantRepository);
     }
 
     @Test
-    void shouldReturnZeroTotalsWhenNoOrdersExist() {
+    void shouldReturnZeroTotalsWhenNoActivityOnDay() {
         when(restaurantRepository.findById("restaurant-1")).thenReturn(Optional.of(restaurant("restaurant-1", "UTC")));
-        when(orderRepository.findByRestaurantAndDateRange(eq("restaurant-1"), any(), any()))
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("restaurant-1"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("restaurant-1"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("restaurant-1"), any(), any()))
                 .thenReturn(List.of());
 
         ReconciliationReport report = service.generateReport("restaurant-1", LocalDate.of(2024, 1, 15));
@@ -62,7 +77,11 @@ class ReconciliationServiceTest {
     void shouldDefaultToUTCWhenRestaurantTimezoneUnknown() {
         when(restaurantRepository.findById("new-restaurant")).thenReturn(Optional.empty());
         when(orderRepository.findRestaurantTimezone("new-restaurant")).thenReturn(Optional.empty());
-        when(orderRepository.findByRestaurantAndDateRange(eq("new-restaurant"), any(), any()))
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("new-restaurant"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("new-restaurant"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("new-restaurant"), any(), any()))
                 .thenReturn(List.of());
 
         ReconciliationReport report = service.generateReport("new-restaurant", LocalDate.of(2024, 6, 1));
@@ -71,12 +90,15 @@ class ReconciliationServiceTest {
     }
 
     @Test
-    void shouldSumAuthorizedOrdersOnly() {
-        OrderEntity authorizedOrder = buildOrderWithPayment(
-                OrderStatus.AUTHORIZED, new BigDecimal("50.00"), BigDecimal.ZERO, BigDecimal.ZERO);
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(authorizedOrder));
+    void shouldSumAuthorizationsOnDay() {
+        PaymentEntity authPayment = paymentWithOrder("r1", new BigDecimal("50.00"), null, null);
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "UTC")));
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(authPayment));
 
         ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
 
@@ -87,91 +109,98 @@ class ReconciliationServiceTest {
     }
 
     @Test
-    void shouldSumCapturedOrdersInAuthorizedAndCapturedTotals() {
-        OrderEntity capturedOrder = buildOrderWithPayment(
-                OrderStatus.CAPTURED, new BigDecimal("100.00"), new BigDecimal("100.00"), BigDecimal.ZERO);
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(capturedOrder));
+    void shouldSumCapturesOnDay() {
+        PaymentEntity capturedPayment = paymentWithOrder("r1", new BigDecimal("100.00"),
+                new BigDecimal("100.00"), OffsetDateTime.now());
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "UTC")));
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(capturedPayment));
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(capturedPayment));
 
         ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
 
         assertThat(report.totalAuthorized()).isEqualByComparingTo("100.00");
         assertThat(report.totalCaptured()).isEqualByComparingTo("100.00");
         assertThat(report.netSettlement()).isEqualByComparingTo("100.00");
-    }
-
-    @Test
-    void shouldComputeNetSettlementCorrectly() {
-        OrderEntity partiallyRefunded = buildOrderWithPayment(
-                OrderStatus.PARTIALLY_REFUNDED,
-                new BigDecimal("100.00"), new BigDecimal("100.00"), new BigDecimal("30.00"));
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(partiallyRefunded));
-
-        ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
-
-        assertThat(report.totalCaptured()).isEqualByComparingTo("100.00");
-        assertThat(report.totalRefunded()).isEqualByComparingTo("30.00");
-        assertThat(report.netSettlement()).isEqualByComparingTo("70.00");
-    }
-
-    @Test
-    void shouldIncludeRefundedOrderInAllTotals() {
-        OrderEntity refundedOrder = buildOrderWithPayment(
-                OrderStatus.REFUNDED,
-                new BigDecimal("75.00"), new BigDecimal("75.00"), new BigDecimal("75.00"));
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(refundedOrder));
-
-        ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
-
-        assertThat(report.totalAuthorized()).isEqualByComparingTo("75.00");
-        assertThat(report.totalCaptured()).isEqualByComparingTo("75.00");
-        assertThat(report.totalRefunded()).isEqualByComparingTo("75.00");
-        assertThat(report.netSettlement()).isEqualByComparingTo("0.00");
-    }
-
-    @Test
-    void shouldSkipOrdersWithNoPayment() {
-        OrderEntity createdOrder = buildOrderWithPayment(
-                OrderStatus.CREATED, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
-        createdOrder.setPayment(null);
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(createdOrder));
-
-        ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
-
-        assertThat(report.totalAuthorized()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(report.orderCount()).isEqualTo(1);
     }
 
     @Test
-    void shouldAggregateMultipleOrders() {
-        OrderEntity order1 = buildOrderWithPayment(
-                OrderStatus.CAPTURED, new BigDecimal("100.00"), new BigDecimal("100.00"), BigDecimal.ZERO);
-        OrderEntity order2 = buildOrderWithPayment(
-                OrderStatus.PARTIALLY_REFUNDED, new BigDecimal("50.00"), new BigDecimal("50.00"), new BigDecimal("20.00"));
-
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
-                .thenReturn(List.of(order1, order2));
+    void shouldSumRefundsOnDay() {
+        PaymentEntity payment = paymentWithOrder("r1", new BigDecimal("100.00"),
+                new BigDecimal("100.00"), OffsetDateTime.now());
+        RefundEntity refund = refundEntity(payment, new BigDecimal("30.00"));
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "UTC")));
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(refund));
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
 
         ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
 
-        assertThat(report.totalAuthorized()).isEqualByComparingTo("150.00");
+        assertThat(report.totalCaptured()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(report.totalRefunded()).isEqualByComparingTo("30.00");
+        assertThat(report.netSettlement()).isEqualByComparingTo("-30.00");
+    }
+
+    @Test
+    void shouldComputeNetSettlementCorrectly() {
+        PaymentEntity capture1 = paymentWithOrder("r1", new BigDecimal("100.00"),
+                new BigDecimal("100.00"), OffsetDateTime.now());
+        PaymentEntity capture2 = paymentWithOrder("r1", new BigDecimal("50.00"),
+                new BigDecimal("50.00"), OffsetDateTime.now());
+        RefundEntity refund = refundEntity(capture1, new BigDecimal("30.00"));
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "UTC")));
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(capture1, capture2));
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(refund));
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(capture1, capture2));
+
+        ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
+
         assertThat(report.totalCaptured()).isEqualByComparingTo("150.00");
-        assertThat(report.totalRefunded()).isEqualByComparingTo("20.00");
-        assertThat(report.netSettlement()).isEqualByComparingTo("130.00");
+        assertThat(report.totalRefunded()).isEqualByComparingTo("30.00");
+        assertThat(report.netSettlement()).isEqualByComparingTo("120.00");
         assertThat(report.orderCount()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldIncludeRefundsOnDayRegardlessOfOrderDate() {
+        // Refund happened today for an order captured earlier - event-based: refund appears in today's report
+        PaymentEntity payment = paymentWithOrder("r1", new BigDecimal("75.00"),
+                new BigDecimal("75.00"), OffsetDateTime.now().minusDays(3)); // captured 3 days ago
+        RefundEntity refund = refundEntity(payment, new BigDecimal("75.00"));
+        when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "UTC")));
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of(refund));
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+
+        ReconciliationReport report = service.generateReport("r1", LocalDate.now(), ZoneId.of("UTC"));
+
+        // No captures today, but refund happened today - appears in today's report
+        assertThat(report.totalCaptured()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(report.totalRefunded()).isEqualByComparingTo("75.00");
+        assertThat(report.netSettlement()).isEqualByComparingTo("-75.00");
     }
 
     @Test
     void shouldUseRestaurantTimezoneFromMasterTable() {
         when(restaurantRepository.findById("r1")).thenReturn(Optional.of(restaurant("r1", "Asia/Tokyo")));
-        when(orderRepository.findByRestaurantAndDateRange(eq("r1"), any(), any()))
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("r1"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("r1"), any(), any()))
                 .thenReturn(List.of());
 
         ReconciliationReport report = service.generateReport("r1", LocalDate.of(2024, 3, 15));
@@ -183,7 +212,11 @@ class ReconciliationServiceTest {
     void shouldFallbackToOrderTimezoneWhenRestaurantNotInMaster() {
         when(restaurantRepository.findById("legacy-restaurant")).thenReturn(Optional.empty());
         when(orderRepository.findRestaurantTimezone("legacy-restaurant")).thenReturn(Optional.of("Europe/London"));
-        when(orderRepository.findByRestaurantAndDateRange(eq("legacy-restaurant"), any(), any()))
+        when(paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(eq("legacy-restaurant"), any(), any()))
+                .thenReturn(List.of());
+        when(refundRepository.findRefundsByRestaurantAndDateRange(eq("legacy-restaurant"), any(), any()))
+                .thenReturn(List.of());
+        when(paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(eq("legacy-restaurant"), any(), any()))
                 .thenReturn(List.of());
 
         ReconciliationReport report = service.generateReport("legacy-restaurant", LocalDate.of(2024, 6, 1));
@@ -200,29 +233,30 @@ class ReconciliationServiceTest {
         return r;
     }
 
-    private OrderEntity buildOrderWithPayment(
-            OrderStatus status, BigDecimal authorized, BigDecimal captured, BigDecimal refunded) {
-
-        PaymentEntity payment = new PaymentEntity();
-        payment.setId(UUID.randomUUID());
-        payment.setAuthorizedAmount(authorized);
-        payment.setCapturedAmount(captured);
-        payment.setRefundedAmount(refunded);
-        payment.setCurrency("USD");
-        payment.setStatus(PaymentStatus.AUTHORIZED);
-        payment.setRefunds(List.of());
-        payment.setCreatedAt(OffsetDateTime.now());
-
+    private PaymentEntity paymentWithOrder(String restaurantId, BigDecimal authorized, BigDecimal captured,
+                                           OffsetDateTime capturedAt) {
         OrderEntity order = new OrderEntity();
         order.setId(UUID.randomUUID());
-        order.setAmount(authorized);
-        order.setCurrency("USD");
-        order.setRestaurantId("r1");
+        order.setRestaurantId(restaurantId);
         order.setRestaurantTimezone("UTC");
-        order.setStatus(status);
-        order.setPayment(payment);
-        order.setCreatedAt(OffsetDateTime.now());
-        order.setUpdatedAt(OffsetDateTime.now());
-        return order;
+        PaymentEntity payment = new PaymentEntity();
+        payment.setId(UUID.randomUUID());
+        payment.setOrder(order);
+        payment.setAuthorizedAmount(authorized);
+        payment.setCapturedAmount(captured != null ? captured : BigDecimal.ZERO);
+        payment.setRefundedAmount(BigDecimal.ZERO);
+        payment.setCurrency("USD");
+        payment.setCapturedAt(capturedAt);
+        payment.setCreatedAt(OffsetDateTime.now());
+        return payment;
+    }
+
+    private RefundEntity refundEntity(PaymentEntity payment, BigDecimal amount) {
+        RefundEntity r = new RefundEntity();
+        r.setId(UUID.randomUUID());
+        r.setPayment(payment);
+        r.setAmount(amount);
+        r.setCreatedAt(OffsetDateTime.now());
+        return r;
     }
 }

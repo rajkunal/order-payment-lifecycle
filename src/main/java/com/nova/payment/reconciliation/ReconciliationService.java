@@ -1,10 +1,11 @@
 package com.nova.payment.reconciliation;
 
-import com.nova.payment.domain.OrderStatus;
 import com.nova.payment.dto.ReconciliationReport;
-import com.nova.payment.entity.OrderEntity;
 import com.nova.payment.entity.PaymentEntity;
+import com.nova.payment.entity.RefundEntity;
 import com.nova.payment.repository.OrderRepository;
+import com.nova.payment.repository.PaymentRepository;
+import com.nova.payment.repository.RefundRepository;
 import com.nova.payment.repository.RestaurantRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,25 +19,27 @@ import java.util.List;
 /**
  * Reconciliation engine that computes daily settlement reports.
  *
+ * Event-based logic: Day N report = settlement activity that occurred on Day N
+ * (in the restaurant's timezone), not when orders were created.
+ *
+ * - totalCaptured: payments where capturedAt falls on Day N
+ * - totalRefunded: refunds where createdAt falls on Day N
+ * - totalAuthorized: payments where createdAt (authorization) falls on Day N
+ *
+ * This ensures a refund on Day 4 appears in the Day 4 report, not the order's creation day.
+ *
  * Timezone handling:
  * - Restaurant master table is the source of truth for timezone.
  * - Falls back to latest order's timezone if restaurant not in master (backward compatibility).
- * - We convert the local date boundaries (start of day, end of day) to
- *   OffsetDateTime for the database query.
- * - This means a "day" for a restaurant in America/New_York is
- *   00:00-23:59:59 ET, not UTC.
- *
- * Edge case: DST transitions
- * - On spring-forward days, there are only 23 hours.
- * - On fall-back days, there are 25 hours.
- * - ZonedDateTime.toOffsetDateTime() handles this correctly because it
- *   resolves the zone rules for the specific date.
+ * - DST transitions are handled correctly by ZonedDateTime.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ReconciliationService {
 
+    private final PaymentRepository paymentRepository;
+    private final RefundRepository refundRepository;
     private final OrderRepository orderRepository;
     private final RestaurantRepository restaurantRepository;
 
@@ -60,31 +63,33 @@ public class ReconciliationService {
         log.info("Reconciliation for restaurant={} date={} tz={} range=[{}, {})",
                 restaurantId, date, zoneId, startUtc, endUtc);
 
-        List<OrderEntity> orders = orderRepository.findByRestaurantAndDateRange(
+        // Event-based: captures that happened on this day
+        List<PaymentEntity> capturesOnDay = paymentRepository.findPaymentsCapturedByRestaurantAndDateRange(
                 restaurantId, startUtc, endUtc);
 
-        BigDecimal totalAuthorized = BigDecimal.ZERO;
-        BigDecimal totalCaptured = BigDecimal.ZERO;
-        BigDecimal totalRefunded = BigDecimal.ZERO;
+        // Event-based: refunds that happened on this day
+        List<RefundEntity> refundsOnDay = refundRepository.findRefundsByRestaurantAndDateRange(
+                restaurantId, startUtc, endUtc);
 
-        for (OrderEntity order : orders) {
-            PaymentEntity payment = order.getPayment();
-            if (payment == null) continue;
+        // Event-based: authorizations that happened on this day
+        List<PaymentEntity> authorizationsOnDay = paymentRepository.findPaymentsAuthorizedByRestaurantAndDateRange(
+                restaurantId, startUtc, endUtc);
 
-            if (order.getStatus() != OrderStatus.CREATED) {
-                totalAuthorized = totalAuthorized.add(payment.getAuthorizedAmount());
-            }
+        BigDecimal totalAuthorized = authorizationsOnDay.stream()
+                .map(PaymentEntity::getAuthorizedAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-            if (order.getStatus() == OrderStatus.CAPTURED
-                    || order.getStatus() == OrderStatus.PARTIALLY_REFUNDED
-                    || order.getStatus() == OrderStatus.REFUNDED) {
-                totalCaptured = totalCaptured.add(payment.getCapturedAmount());
-            }
+        BigDecimal totalCaptured = capturesOnDay.stream()
+                .map(p -> p.getCapturedAmount() != null ? p.getCapturedAmount() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-            totalRefunded = totalRefunded.add(payment.getRefundedAmount());
-        }
+        BigDecimal totalRefunded = refundsOnDay.stream()
+                .map(RefundEntity::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         BigDecimal netSettlement = totalCaptured.subtract(totalRefunded);
+
+        int captureCount = capturesOnDay.size();
 
         return new ReconciliationReport(
                 restaurantId,
@@ -94,7 +99,7 @@ public class ReconciliationService {
                 totalCaptured,
                 totalRefunded,
                 netSettlement,
-                orders.size()
+                captureCount
         );
     }
 }

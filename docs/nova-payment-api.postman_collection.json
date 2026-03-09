@@ -324,7 +324,7 @@
             { "key": "date", "value": "2024-01-15" }
           ]
         },
-        "description": "Generates a daily reconciliation report for a restaurant. The date is interpreted in the restaurant's timezone (not UTC). Change the date to today's date for live data."
+        "description": "Event-based daily reconciliation: report shows captures (payment.capturedAt) and refunds (refund.createdAt) that occurred on the given date in the restaurant's timezone. A refund on Day 4 appears in the Day 4 report, not the order's creation day. Change the date to today for live data."
       }
     },
     {
